@@ -76,8 +76,20 @@ def tool_env():
     return env
 
 
+# Un seul fetch ou merge à la fois dans le clone : chaque fetch vide puis remplit .git/FETCH_HEAD, et deux fetch
+# simultanés (catalogue, vérification, mise à jour) y laissaient deux fois « main » à fusionner, d'où l'échec
+# « fatal: Cannot fast-forward to multiple branches » de git pull.
+GIT_WRITE_LOCK = threading.RLock()
+GIT_WRITES = {'fetch', 'pull', 'merge'}
+
+
 def git(cfg, *args, timeout=120):
-    r = subprocess.run(['git', '-C', cfg['nxnative'], *args], capture_output=True, text=True, timeout=timeout, env=tool_env())
+    cmd = ['git', '-C', cfg['nxnative'], *args]
+    if args and args[0] in GIT_WRITES:
+        with GIT_WRITE_LOCK:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=tool_env())
+    else:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=tool_env())
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
@@ -1890,7 +1902,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/nx/pull':
                 if JOB.busy():
                     return self.send(409, {'error': 'Attends la fin du build en cours.'})
-                code, outp = git(cfg, 'pull', '--ff-only', '--autostash', timeout=600)
+                # fetch puis merge de @{u} (origin/main) plutôt que pull : le merge ne lit pas FETCH_HEAD.
+                with GIT_WRITE_LOCK:
+                    code, outp = git(cfg, 'fetch', '--quiet', timeout=600)
+                    if code == 0:
+                        code, outp = git(cfg, 'merge', '--ff-only', '--autostash', '@{u}', timeout=600)
                 build_catalog(cfg, fetch=False)   # les « nouveau » disparaissent une fois le clone à jour
                 try:
                     installed = ensure_prereqs(cfg)   # la nouvelle version peut demander un module de plus
