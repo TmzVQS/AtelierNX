@@ -673,7 +673,10 @@ if (location.protocol === 'file:' || TOKEN.startsWith('__')) {
 }
 refresh().then(() => { if (S.job.info && sel !== BATCH) { sel = S.job.info.id; follow(); renderList(); renderDetail(); } })
   .catch(e => offline('Le serveur d\'Atelier NX ne répond pas (' + esc(e.message) + '). Quitte et relance l\'app.'));
-setInterval(() => { if (!S?.job.busy) refresh(); }, 30000);
+// Toutes les 30 s, seulement fenêtre visible : chaque relevé relit le dossier des jeux (souvent sur un disque externe).
+// Fenêtre réduite ou cachée : rien ; on rafraîchit dès qu'elle réapparaît.
+setInterval(() => { if (!document.hidden && !S?.job.busy) refresh(); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !S?.job.busy) refresh().catch(() => {}); });
 let prereqBusy = false;   // installation d'outils (chaîne Metal…) : suivie toutes les 2 s
 setInterval(() => { if (prereqBusy || S?.prereqs?.step) refresh(); }, 2000);
 </script>
