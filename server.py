@@ -93,6 +93,29 @@ def git(cfg, *args, timeout=120):
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
+# nxnative réécrit parfois son historique (push --force) : un commit déjà récupéré disparaît d'origin/main et le clone
+# « diverge », d'où l'échec « Not possible to fast-forward ». Si tous les commits propres au clone ont été un jour sur
+# origin/main (reflog de la branche suivie), ils ne sont pas à l'utilisateur : on se réaligne sans rien perdre d'autre.
+def upstream_rewritten(cfg):
+    code, local = git(cfg, 'rev-list', '@{u}..HEAD')
+    if code or not local:
+        return False
+    code, tips = git(cfg, 'rev-list', '--walk-reflogs', '@{u}')
+    if code or not tips:
+        return False
+    code, mine = git(cfg, 'rev-list', 'HEAD', '--not', '@{u}', *tips.split())
+    return code == 0 and not mine
+
+
+def realign_on_upstream(cfg):
+    old = git(cfg, 'rev-parse', '--short', 'HEAD')[1]
+    git(cfg, 'branch', '-f', 'avant-reecriture-nxnative', 'HEAD')   # copie de l'ancien état, au cas où
+    code, outp = git(cfg, 'reset', '--keep', '@{u}')
+    if code == 0:
+        outp = f"nxnative a réécrit son historique : clone réaligné (ancien état {old} gardé dans la branche avant-reecriture-nxnative)."
+    return code, outp
+
+
 # ---------- modules Python de nxnative ----------
 # nxnative ajoute parfois un module Python obligatoire (zbic en novembre 2026) : sans lui, chaque build échoue dès le départ.
 # La liste est lue dans son script (check_prereqs : modules vérifiés et ligne « pip install … »), et les modules manquants
@@ -1907,6 +1930,8 @@ class Handler(BaseHTTPRequestHandler):
                     code, outp = git(cfg, 'fetch', '--quiet', timeout=600)
                     if code == 0:
                         code, outp = git(cfg, 'merge', '--ff-only', '--autostash', '@{u}', timeout=600)
+                    if code and upstream_rewritten(cfg):
+                        code, outp = realign_on_upstream(cfg)
                 build_catalog(cfg, fetch=False)   # les « nouveau » disparaissent une fois le clone à jour
                 try:
                     installed = ensure_prereqs(cfg)   # la nouvelle version peut demander un module de plus

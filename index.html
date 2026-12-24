@@ -656,7 +656,7 @@ $('#btnCheck').onclick = async () => {
     el.innerHTML = `${r.behind} nouveauté(s) <button class="link" id="btnPull" title="${esc(r.log)}">Mettre à jour</button>`;
     $('#btnPull').onclick = async () => {
       el.textContent = 'Mise à jour…';
-      try { const p = await api('/api/nx/pull', {}); el.textContent = (p.ok ? 'nxnative mis à jour. Reconstruis les jeux pour en profiter.' : 'Échec : ' + p.msg) + (p.modules ? ' ' + p.modules : ''); refresh(); }
+      try { const p = await api('/api/nx/pull', {}); el.textContent = (p.ok ? (/réécrit/.test(p.msg || '') ? p.msg + ' ' : '') + 'nxnative mis à jour. Reconstruis les jeux pour en profiter.' : 'Échec : ' + p.msg) + (p.modules ? ' ' + p.modules : ''); refresh(); }
       catch (e) { el.textContent = e.message; }
     };
   } catch (e) { el.textContent = e.message; }
