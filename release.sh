@@ -16,7 +16,7 @@ NAME="Atelier NX"
 REPO="TmzVQS/AtelierNX"
 APP="dist/Atelier NX.app"
 ASSET="AtelierNX"                   # préfixe du zip
-BUILD="./build.sh install"                # compile et installe dans /Applications
+BUILD="${BUILD:-./build.sh install}"                # compile et installe dans /Applications (BUILD=./build.sh : sans installer)
 # ─────────────────────────────────────────────────────────────────────────────
 
 VERSION="${1:-}"
