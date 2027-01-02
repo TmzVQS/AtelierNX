@@ -53,8 +53,9 @@ main { display: grid; grid-template-columns: minmax(260px, 360px) 1fr; min-heigh
 .hero h2 { margin: 0; font-size: 21px; letter-spacing: -.015em; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .row label.k { width: 130px; color: var(--muted); }
-select, input[type=text] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); }
-input[type=text] { width: 100%; }
+select, input[type=text], input[type=search] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--text); }
+input[type=text], input[type=search] { width: 100%; }
+#searchBar { position: sticky; top: 0; z-index: 2; padding: 10px 14px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { border: none; border-radius: 0; padding: 6px 14px; }
 .seg button.on { background: var(--accent); color: var(--accent-ink); }
@@ -100,7 +101,7 @@ ul.changes { margin: 4px 0 0; padding-left: 18px; } ul.changes li { margin: 3px 
   <button id="btnSettings">Réglages</button>
 </header>
 <main>
-  <div id="list"><div id="queueBox"></div><div id="gamesBox"></div></div>
+  <div id="list"><div id="searchBar"><input type="search" id="search" placeholder="Chercher un jeu… (⌘F)" aria-label="Chercher un jeu" autocomplete="off" spellcheck="false"></div><div id="queueBox"></div><div id="gamesBox"></div></div>
   <div id="detail"><div class="empty">Choisis un jeu à gauche.</div></div>
 </main>
 
@@ -208,6 +209,14 @@ const upd = v => v == null ? 'version inconnue' : 'mise à jour n°' + Math.roun
 function fmtDur(s) { if (s == null) return ''; s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h} h ${String(m).padStart(2,'0')}` : m ? `${m} min ${String(x).padStart(2,'0')}` : `${x} s`; }
 function thumb(g, cls = '') { return g.icon ? `<img class="thumb ${cls}" src="${g.icon}" alt="">` : `<div class="thumb ${cls}">${esc(g.name[0] || '?')}</div>`; }
 
+// Recherche : sans tenir compte des accents, des majuscules ni de la ponctuation ; tous les mots tapés doivent y être, dans n'importe quel ordre.
+const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f'’™®©]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function matcher(q) { const w = norm(q).split(' ').filter(Boolean); return (...s) => { if (!w.length) return true; const t = norm(s.join(' ')); return w.every(x => t.includes(x)); }; }
+let query = '', searchT = 0;
+$('#search').oninput = () => { clearTimeout(searchT); searchT = setTimeout(() => { query = $('#search').value.trim(); if (S) { renderList(); $('#list').scrollTop = 0; } }, 80); };
+$('#search').onkeydown = e => { if (e.key === 'Escape' && e.target.value) { e.preventDefault(); e.target.value = ''; e.target.oninput(); } };
+document.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f' && $('#search') && !document.querySelector('dialog[open]')) { e.preventDefault(); $('#search').focus(); $('#search').select(); } });
+
 async function refresh() {
   S = await api('/api/state');
   S.queue ||= { items: [], paused: false, history: [] };   // serveur d'une version précédente
@@ -252,23 +261,26 @@ function renderList() {
     else if (S.queue.items.some(i => i.id === g.id)) chips.push(`<span class="chip warn">en file (${S.queue.items.findIndex(i => i.id === g.id) + 1})</span>`);
     return `<div class="game ${sel === g.id ? 'sel' : ''}" data-id="${g.id}">${thumb(g)}<div><div class="t">${esc(g.name)}</div><div class="chips">${chips.join('')}</div></div></div>`;
   };
-  const withP = S.games.filter(g => g.profile), without = S.games.filter(g => !g.profile);
+  const hit = matcher(query), count = (l, all) => query ? `${l.length} sur ${all.length}` : all.length;
+  const allP = S.games.filter(g => g.profile), allN = S.games.filter(g => !g.profile), allCat = S.catalog?.games || [];
+  const withP = allP.filter(g => hit(g.name, g.id)), without = allN.filter(g => hit(g.name, g.id)), cat = allCat.filter(g => hit(g.name, g.id));
+  const archives = S.archives.filter(a => hit(a.rel)), orphans = S.orphans.filter(o => hit(o.rel));
   let h = '';
-  if (withP.length) h += `<div class="group">Avec profil · ${withP.length}</div>` + withP.map(item).join('');
-  if (without.length) h += `<div class="group">Sans profil · ${without.length}</div>` + without.map(item).join('');
-  if (S.archives.length) h += `<div class="group">Archives à décompresser · ${S.archives.length}</div>` + S.archives.map(a => {
+  if (withP.length) h += `<div class="group">Avec profil · ${count(withP, allP)}</div>` + withP.map(item).join('');
+  if (without.length) h += `<div class="group">Sans profil · ${count(without, allN)}</div>` + without.map(item).join('');
+  if (archives.length) h += `<div class="group">Archives à décompresser · ${count(archives, S.archives)}</div>` + archives.map(a => {
     const busy = S.unzipping.includes(a.path), zip = a.name.toLowerCase().endsWith('.zip');
     return `<div class="note warn small" style="margin:8px 12px">${esc(a.rel)} <span class="muted">(${gb(a.size)})</span><br>${busy ? 'Décompression en cours…' : zip ? `<button class="link" onclick="unzip(${esc(JSON.stringify(a.path))})">Décompresser ici</button>` : 'Format non pris en charge ici : décompresse-la dans le Finder.'}</div>`;
   }).join('');
-  if (S.orphans.length) h += `<div class="group">Non reconnus · ${S.orphans.length}</div>` + S.orphans.map(o => `<div class="note err small" style="margin:8px 12px">${esc(o.rel)}<br><span class="muted">${esc(o.why)}</span></div>`).join('');
-  if (S.catalog?.games.length) {
+  if (orphans.length) h += `<div class="group">Non reconnus · ${count(orphans, S.orphans)}</div>` + orphans.map(o => `<div class="note err small" style="margin:8px 12px">${esc(o.rel)}<br><span class="muted">${esc(o.why)}</span></div>`).join('');
+  if (cat.length) {
     const c = S.catalog, nNew = c.games.filter(g => g.new).length;
-    h += `<div class="group">Compatibles que tu n'as pas · ${c.games.length}</div>
+    h += `<div class="group">Compatibles que tu n'as pas · ${count(cat, allCat)}</div>
       <div class="muted small" style="padding:6px 14px 8px;border-bottom:1px solid var(--line)">Jeux qui ont un profil nxnative. Liste mise à jour toutes les 6 h (dernière : ${new Date(c.fetched * 1000).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})${nNew ? ` · ${nNew} « nouveau » : arrivés depuis ta dernière mise à jour de nxnative` : ''}. <button class="link small" onclick="refreshCatalog(this)">Actualiser</button></div>`
       + `<div class="sortbar"><span class="muted small" style="margin-right:4px">Trier</span><span class="seg">${[['az', 'A → Z'], ['new', 'Plus récents'], ['old', 'Plus anciens']].map(([k, l]) => `<button class="${catSort === k ? 'on' : ''}" onclick="setCatSort('${k}')">${l}</button>`).join('')}</span></div>`
-      + sortCat(c.games).map(g => `<div class="game cat" data-cat="${g.id}" title="Voir le profil sur GitHub">${thumb(g)}<div><div class="t" style="font-weight:500">${esc(g.name)}</div><div class="chips">${g.new ? '<span class="chip ok">nouveau</span>' : ''}${g.added ? `<span class="chip">profil du ${dday(g.added)}</span>` : ''}</div></div></div>`).join('');
+      + sortCat(cat).map(g => `<div class="game cat" data-cat="${g.id}" title="Voir le profil sur GitHub">${thumb(g)}<div><div class="t" style="font-weight:500">${esc(g.name)}</div><div class="chips">${g.new ? '<span class="chip ok">nouveau</span>' : ''}${g.added ? `<span class="chip">profil du ${dday(g.added)}</span>` : ''}</div></div></div>`).join('');
   }
-  el.innerHTML = h || '<div class="note" style="margin:14px">Aucun jeu trouvé dans ce dossier.</div>';
+  el.innerHTML = h || (query ? `<div class="note" style="margin:14px">Aucun jeu ne correspond à « ${esc(query)} ».</div>` : '<div class="note" style="margin:14px">Aucun jeu trouvé dans ce dossier.</div>');
   el.querySelectorAll('.game.cat').forEach(n => n.onclick = () => api('/api/profile-page', { id: n.dataset.cat }));
   el.querySelectorAll('.game:not(.cat)').forEach(n => n.onclick = () => pick(n.dataset.id));
 }
@@ -449,6 +461,7 @@ function itemSummary(i) {
 function qThumb(id) { const g = S.games.find(x => x.id === id) || { name: '?' }; return thumb(g); }
 function renderQueue() {
   const box = $('#queueBox'); if (!box || !S) return;
+  box.hidden = !!query;   // pendant une recherche, les résultats passent en premier
   const q = S.queue, cur = S.job.busy ? (S.job.item || S.job.info) : null;
   if (!cur && !q.items.length && !q.history.length && !S.prereqs?.error && !S.prereqs?.step) { box.innerHTML = ''; return; }
   let h = `<div class="group" style="display:flex;align-items:center">File de construction${q.items.length ? ' · ' + q.items.length + ' à suivre' : ''}<span style="margin-left:auto;text-transform:none;letter-spacing:0;font-weight:400"><button class="link small" onclick="openBatch()">+ plusieurs</button>${q.items.length || q.paused ? `<button class="link small" onclick="pauseQueue(${!q.paused})">${q.paused ? '▶ Reprendre' : '⏸ Pause'}</button>` : ''}</span></div>`;
@@ -488,8 +501,8 @@ function bRow(g) { return B.rows[g.id] ||= { on: false, platform: null, update: 
 function bPlat(r) { return r.platform || B.platform; }
 function plats(r) { const p = bPlat(r); return p === 'both' ? ['mac-app', 'ios'] : [p]; }
 function bGames() {
-  const f = B.filter.trim().toLowerCase();
-  return S.games.filter(g => g.hasBase && (!f || g.name.toLowerCase().includes(f) || g.id.toLowerCase().includes(f)))
+  const hit = matcher(B.filter);
+  return S.games.filter(g => g.hasBase && hit(g.name, g.id))
     .filter(g => B.show === 'all' || (B.show === 'never' ? !g.builds.length : B.show === 'stale' ? g.builds.some(b => b.stale)
       : B.show === 'changed' ? bChanged(g) : g.profile));
 }
